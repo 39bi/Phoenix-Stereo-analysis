@@ -11,10 +11,6 @@ This report concerns **[99f9/PhoenixStereo](https://github.com/99f9/PhoenixStere
 There are forks and other copies of Phoenix Stereo. They have not all been reviewed, and this report does not classify them as safe or malicious. A fork may distribute identical binaries, modified binaries, or a different build. Compare the actual downloaded file's SHA-256 with the hashes below: an identical hash identifies the same examined file, regardless of where it was downloaded. A different hash needs its own analysis; it is not evidence of safety.
 
 ## The files
-Filter files
-
-
-## The files
 
 | File | SHA-256 |
 |---|---|
