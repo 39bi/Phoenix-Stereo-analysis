@@ -1,0 +1,37 @@
+{
+  "phoenix_stereo_hook.dll": {
+    "attempted_functions": 1729,
+    "initial_C_outputs": 1718,
+    "initial_failed": 11,
+    "recovered_in_retry": [
+      "0x20220"
+    ],
+    "remaining_failed_RVAs": [
+      "0x8820",
+      "0xa340",
+      "0xa9d0",
+      "0x1cd40",
+      "0x1e760",
+      "0x3df30",
+      "0x5e420",
+      "0x68690",
+      "0x728a0",
+      "0x73a60"
+    ],
+    "effective_C_outputs": 1719
+  },
+  "phoenix-stereo.exe": {
+    "attempted_functions": 862,
+    "initial_C_outputs": 857,
+    "initial_failed": 5,
+    "recovered_in_retry": [],
+    "remaining_failed_RVAs": [
+      "0x3cd0",
+      "0x2e310",
+      "0x2e660",
+      "0x2ea30",
+      "0x34f20"
+    ],
+    "effective_C_outputs": 857
+  }
+}

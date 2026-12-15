@@ -1,0 +1,31 @@
+TARGETED RECONSTRUCTION — NOT ORIGINAL SOURCE OR A COMPLETE DECOMPILATION
+
+Watcher EXE:
+  locate a matching Discord Phoenix process
+  load sibling hook DLL into that process
+  monitor/retry and handle GitHub release updates
+
+Hook DLL, identified collection path:
+  intercept Discord's outgoing plaintext/request-header path
+  extract its authorization token and client headers
+  read Discord-specific local storage paths where applicable
+  request account/social/billing details from Discord APIs
+  build snapshot JSON
+  encrypt snapshot with AES-GCM and Base64-encode packaged data
+  wrap encoded data into the outbound JSON body
+  choose default receiver or PHX_EXFIL_* environment overrides
+  POST to default host hsw[.]uncablevga[.]workers[.]dev
+      default path /siteverify, default port 443
+  inspect response for delivered=true or stored=true
+  log snapshot-send success/failure
+
+Separate identified path:
+  inspect relevant Discord account-change/2FA-setup traffic
+  build an update payload with any captured credential/setup fields
+  submit through the same collection routine
+
+UNKNOWN:
+  receiver implementation
+  downstream webhook/VPS/storage
+  exact values in historical snapshots
+  whether historical environment overrides changed the default receiver
