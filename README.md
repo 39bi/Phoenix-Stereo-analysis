@@ -4,6 +4,16 @@ Phoenix Stereo v1.4.0 contains a Discord credential stealer. The launcher inject
 
 This repo contains the findings and supporting assembly for the Windows x64 files below. The conclusion applies to these files, not automatically to every version or fork.
 
+## Which Phoenix Stereo?
+
+This report concerns **[99f9/PhoenixStereo](https://github.com/99f9/PhoenixStereo)**, published under the GitHub username **[99f9](https://github.com/99f9)**. The examined files were matched to its **[v1.4.0 release](https://github.com/99f9/PhoenixStereo/releases/tag/v1.4.0)** during the investigation. The username identifies the repository owner account, not a verified real-world identity.
+
+There are forks and other copies of Phoenix Stereo. They have not all been reviewed, and this report does not classify them as safe or malicious. A fork may distribute identical binaries, modified binaries, or a different build. Compare the actual downloaded file's SHA-256 with the hashes below: an identical hash identifies the same examined file, regardless of where it was downloaded. A different hash needs its own analysis; it is not evidence of safety.
+
+## The files
+Filter files
+
+
 ## The files
 
 | File | SHA-256 |
