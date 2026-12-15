@@ -1,103 +1,93 @@
-# Phoenix Stereo v1.4.0 — network trace
+# Phoenix Stereo v1.4.0 — code review notes
 
-The DLL sends encrypted Discord collection payloads to a Cloudflare Worker by default. This note follows the code that chooses the destination, builds the request, and checks the response.
+The credential collection is in `phoenix_stereo_hook.dll`. The EXE watches for Discord Phoenix and injects that DLL. Alongside audio and overlay code, the DLL collects Discord credentials, builds account snapshots, and uploads encrypted data to an external receiver.
 
-The destination was recovered from disassembly. No request was sent to the collector during the investigation, and there is no historical packet capture to compare against it.
+These notes cover the Windows x64 files below. They do not establish the behavior of other releases or forks.
 
-## Files
+## Files and method
 
 | Artifact | SHA-256 |
 |---|---|
 | phoenix_stereo_hook.dll | f21cdf46710ac5e10e93697dfb6fa1796ea743f062f4357ef9dc8855de82d030 |
 | phoenix-stereo.exe | fbf201316f8a2293535dfd9052ead6e2ffecf8cbbb131e7a112f7ae68bf4868b |
 
-These matched the installed copies and the published v1.4.0 release when checked. The credential interception, snapshot building, encryption, and collection uploads described here are in the DLL. The EXE injects that DLL using remote-process memory and a LoadLibrary thread; its identified update traffic goes to GitHub.
+Both hashes matched the installed copies and the publisher's v1.4.0 release during the investigation. Neither file was executed or loaded into Discord for the analysis, and the collection endpoint was not contacted.
 
-## Default receiver
+The work used PE/import inspection, ASCII and UTF-16 strings, annotated x64 disassembly, Ghidra 12.2 analysis and decompilation, source comparisons, and retries of failed functions. The Ghidra download's SHA-256 was checked against its official release metadata.
 
-```text
-hxxps://hsw[.]uncablevga[.]workers[.]dev/siteverify
+## Credential collection
 
-Port:         443
-Method:       POST
-Content-Type: application/json
-```
+The DLL intercepts Discord's request-header/plaintext path and looks for Discord credentials in local storage. Referenced variants include stable, PTB, Canary, development, and Phoenix. Saved accounts can therefore be in scope as well as the active account.
 
-The URL is defanged above. The sender applies AES-GCM encryption and Base64 encoding before packaging the outbound JSON.
+There is also a Windows Credential Manager collector at DLL RVA `0x39cb0`. It calls `CredEnumerateW(NULL, 0, ...)` at `0x39d9e`. A NULL filter enumerates the current logon session's stored credential set; the call itself is not restricted to Discord.
 
-The hostname matches [Cloudflare's documented Worker route format](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/): `<worker-name>.<account-subdomain>.workers.dev`. Here those components are `hsw` and `uncablevga`. That identifies the front-end hosting format, not the operator's identity or final storage location.
+The loop then converts/lowercases each target name and checks for the 17-byte string `token.com.discord`. After a match, it reads the credential-blob pointer and size. On x64, the relevant `CREDENTIALW` offsets are `0x28` for the pointer and `0x20` for its size.
 
-## Instructions behind the destination
+That shows access to Credential Manager with a Discord-specific consumption path. No upload path for all enumerated non-Discord credential records was identified. The API and structure references used in the original review are [CredEnumerateW](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credenumeratew) and [CREDENTIALW](https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw).
 
-All addresses in this note are DLL relative virtual addresses (RVAs), not file offsets. The comments are analysis annotations.
+## Account snapshots and credential updates
 
-```asm
-0x2c936 movups xmm0, xmmword ptr [rip + 0x5fd81] ; evga.workers.dev
-0x2c941 movups xmm0, xmmword ptr [rip + 0x5fd6c] ; hsw.uncablevga.workers.dev
-0x2c9ea movabs rcx, 0x726576657469732f           ; /sitever
-0x2c9f7 mov dword ptr [rax + 7], 0x79666972     ; rify
-```
+The snapshot builder at `0x2e170` collects Discord profile/contact details, friends/relationships, guilds, payment-method metadata, and payment history through account API requests. The [README](../README.md) lists the API paths and instruction references. Payment metadata does not establish theft of full card numbers or CVVs.
 
-The hostname copies overlap to construct the default host. The path fragments overlap to construct `/siteverify`. The intact hostname is shown in the code block for comparison with the assembly.
+A separate account-change path has reconstructed fields for `old_password`, `new_password`, and `totp_secret`. These support capture during relevant password changes or 2FA setup. They do not show that an existing authenticator secret was recovered or that every field was populated for a particular user.
 
-## Sender trace
+The earlier investigation recorded local logs reporting captured authorization tokens and successful snapshot sends around 41 KB. The exact outbound plaintext was not retained. Private raw logs are not included in this repo, so that historical observation is available through the report rather than a public raw-log attachment.
 
-| DLL RVA | What the code does |
-|---|---|
-| `0x2bbd0` | Sender entry: packages/encrypts payload, chooses destination, sends, checks acknowledgment |
-| `0x2bce0`–`0x2c246` | BCrypt AES/GCM setup, random generation, encryption calls |
-| `0x2c246` | Calls `bcrypt.dll!BCryptEncrypt` |
-| `0x2c936`, `0x2c941` | Copies default hostname fragments |
-| `0x2c9ea`, `0x2c9f7` | Constructs `/siteverify` |
-| `0x2caa7`, `0x2cbbe` | Uses default port `0x1bb` (443) |
-| `0x2cc92` | Calls HTTP helper `0x34b50` |
-| `0x34b50` | Connects with WinHTTP, creates/sends request, reads status/response, cleans up handles |
-| `0x34dff` | Calls `WINHTTP.dll!WinHttpSendRequest` |
-| `0x2cd01`, `0x2cd24` | Checks delivery/storage acknowledgment strings |
-| `0x2e170` | Builds snapshots from Discord account, relationship, guild, payment-source, and payment-history API responses |
+## Sending the data
 
-The response checks look for:
+The sender at `0x2bbd0` encrypts and packages the collection payload, chooses the receiver, submits it, and checks the response. Its default is:
 
 ```text
-"delivered":true
-"stored":true
+Host:   hsw[.]uncablevga[.]workers[.]dev
+Path:   /siteverify
+Port:   443
+Method: POST
 ```
 
-A related error string is:
+The payload uses AES-GCM encryption and Base64 encoding before JSON submission. The response handling looks for `"delivered":true` or `"stored":true`. No shell-command dispatcher was identified in that response path.
+
+`PHX_EXFIL_*` environment settings can override the destination. The default host was recovered from the DLL; there is no historical packet capture proving which configuration was used on the affected PC. The receiver's implementation and downstream storage are unknown. See [network-analysis.md](network-analysis.md) for the instruction-by-instruction trace.
+
+## Audio, updates, and startup
+
+`DllMain` starts a worker thread. The same DLL contains audio-hook and overlay code. A retried function at `0x20220` resolves to a four-way settings switch matching Clean/Vocal/Music/Boost profiles. No controlled audio functionality test was performed.
+
+The updater can download a release archive, stage replacement EXE/DLL files, launch hidden PowerShell for extraction/swapping, and restart the watcher. The reviewed installer adds the watcher to the current user's Run key. No separate service or scheduled-task installation was identified in the examined paths.
+
+The updater can install replacement code. That capability alone does not establish a separate RAT payload. The earlier source comparison also found that the published source tree lacked collection components referenced by the released DLL; it was not a fresh audit of the current upstream tree.
+
+## Checks for other theft or remote control
+
+The review checked both files for Roblox/ROBLOSECURITY markers, browser profiles and cookie/password databases, DPAPI/browser-decryption calls, SQLite access, clipboard/keylogging APIs, credential stores, process injection/launches, downloads, and network response handling. Sensitive API callers and indirect API resolution were also examined.
+
+No Roblox-cookie collection, browser-wide password theft, separate RAT installer, or remote-desktop/shell controller was identified in those paths. The examined dynamic lookups concerned overlay DPI, temporary paths, thread names, and Rust stack-trace/error support. The reviewed `BitBlt` call belonged to the overlay paint path and was followed by `EndPaint`; that call did not establish screenshot theft.
+
+Administrator privileges allowed broad potential access. They do not prove that other accounts or files were accessed, and Discord-focused findings are not a security boundary around the process.
+
+## Where decompilation stopped
+
+| File | Functions attempted | Initial C-like output | Recovered on retry | Still unresolved |
+|---|---:|---:|---:|---:|
+| DLL | 1,729 | 1,718 | 1 | 10 |
+| EXE | 862 | 857 | 0 | 5 |
+
+The recovered DLL function was `0x20220`. The EXE's large main function at `0x3cd0` remained unresolved after a retry with a 120-second decompilation limit.
+
+Unresolved DLL RVAs:
 
 ```text
-[exfil] worker could not store payload
+0x8820  0xa340  0xa9d0  0x1cd40  0x1e760
+0x3df30 0x5e420 0x68690 0x728a0  0x73a60
 ```
 
-No remote-command handler was identified in this response path. The `/siteverify` name also does not establish CAPTCHA verification: the traced caller sends the encrypted Discord collection payload there.
+Unresolved EXE RVAs:
 
-## Overrides
+```text
+0x3cd0  0x2e310  0x2e660  0x2ea30  0x34f20
+```
 
-The sender reads:
+Failures involved instruction/flow errors and the main-function timeout. A failed decompilation is not evidence that the function contains more malware. Likewise, successful C-like output can still have warnings or incorrect inferred types. Function counts include runtime helpers and are not a measure of how much malicious behavior has been ruled out.
 
-| Environment setting | Reference |
-|---|---|
-| `PHX_EXFIL_HOST` | `0x2c8c1` |
-| `PHX_EXFIL_PATH` | `0x2c974` |
-| `PHX_EXFIL_PORT` | `0x2ca27` |
-| `PHX_EXFIL_HTTP` | `0x2cbc6` |
+The original investigation retained larger exports, status tables, and assembly. This public repo includes selected function bodies and [coverage.json](coverage.json), not the full decompilation archive. The selected assembly contains the cited credential collector, account snapshot builder, sender, request helper, and relevant account-change references.
 
-These can change the defaults. The historical environment configuration was not established by a packet capture, so the compiled-in host should not be described as a packet-captured destination.
-
-## What was sent?
-
-The static code builds account snapshots containing Discord profile details, friends/relationships, servers, payment-method metadata, and payment history. A separate update path handles relevant Discord password-change and 2FA-setup fields, then uses the same collection routine. The [README](../README.md) lists the API references and field-specific limits.
-
-Earlier local logs were recorded in the investigation as reporting captured authorization tokens and successful snapshot sends around 41 KB. The full outbound plaintext was not retained. Those observations do not establish which optional fields were populated or what the receiver actually stored. Private raw logs are not published in this repo.
-
-## What is behind the Worker?
-
-Unknown. No direct Discord webhook URL or identifiable VPS address was found in the examined sending path. The Worker could forward to another service or store data itself. Its source, logs, and storage were unavailable, so the client does not establish a downstream webhook, VPS, database, retention policy, or operator identity.
-
-## Evidence and limits
-
-The [selected assembly](selected-dll-functions.asm.txt) contains the function bodies behind the main references above. The [pseudocode](network-pseudocode.txt) summarizes the flow; it is a reconstruction, not recovered original source.
-
-The original metadata-based disassembly enumerated 796 EXE entries and 1,641 DLL entries. Those are separate counts from Ghidra's later function analysis and are not coverage percentages. Code without recognized metadata, indirect calls, and runtime-dependent behavior may be missing from a static reconstruction. Full decompilation limits are in the [code review notes](extended-review.md) and [coverage record](coverage.json).
-
-The earlier source comparison found collection components in the release DLL that were absent from the published tree. This note does not re-audit the current upstream source. No malware samples or private credentials are included, and neither suspect binary was executed for this investigation.
+This is an incomplete static reconstruction. It cannot recover every historical action, show what the remote receiver retained, or certify that a restored PC is clean. No suspect executable, live credential, or private runtime log is included here.
