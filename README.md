@@ -178,12 +178,12 @@ Addresses in this README are DLL relative virtual addresses (RVAs), not disk off
 
 ## Evidence files
 
-- [Extended review](evidence/extended-review.md) — detailed findings, methods, and limits.
-- [Network analysis](evidence/network-analysis.md) — receiver construction and sending trace.
-- [Network pseudocode](evidence/network-pseudocode.txt) — a readable reconstruction of the flow.
-- [Selected DLL assembly](evidence/selected-dll-functions.asm.txt) — saved function bodies behind the excerpts above.
-- [Coverage](evidence/coverage.json) — decompilation counts and unresolved RVAs.
-- [SHA256SUMS](evidence/SHA256SUMS.txt) — checksums for the supporting files.
+- [Extended review](evidence/extended-review.md) - detailed findings, methods, and limits.
+- [Network analysis](evidence/network-analysis.md) - receiver construction and sending trace.
+- [Network pseudocode](evidence/network-pseudocode.txt) - a readable reconstruction of the flow.
+- [Selected DLL assembly](evidence/selected-dll-functions.asm.txt) - saved function bodies behind the excerpts above.
+- [Coverage](evidence/coverage.json) - decompilation counts and unresolved RVAs.
+- [SHA256SUMS](evidence/SHA256SUMS.txt) - checksums for the supporting files.
 
 No suspect EXE/DLL, live credentials, or private account logs are included. Checksums let readers check file integrity; they do not independently validate the findings.
 
