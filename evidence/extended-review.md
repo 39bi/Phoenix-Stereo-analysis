@@ -1,81 +1,93 @@
-# Phoenix Stereo: extended static decompilation review
+# Phoenix Stereo v1.4.0 — code review notes
 
-## Finding
+The credential collection is in `phoenix_stereo_hook.dll`. The EXE watches for Discord Phoenix and injects that DLL. Alongside audio and overlay code, the DLL collects Discord credentials, builds account snapshots, and uploads encrypted data to an external receiver.
 
-The identified malicious behavior is Discord credential gathering and data exfiltration in `phoenix_stereo_hook.dll`. The watcher EXE injects this sibling DLL into selected Discord Phoenix processes. This review did not identify Roblox session-cookie theft, browser password-database collection, a remote-command handler, or a separate RAT payload in the code paths examined. That is not a proof that every possible malicious behavior is absent.
+These notes cover the Windows x64 files below. They do not establish the behavior of other releases or forks.
 
-The reconstruction is incomplete. The accompanying export and retry status files identify functions that did not decompile. Generated C is approximate pseudocode with inferred types and warnings, not recovered original source or a buildable replacement.
-
-## Artifact identity and method
+## Files and method
 
 | Artifact | SHA-256 |
 |---|---|
 | phoenix_stereo_hook.dll | f21cdf46710ac5e10e93697dfb6fa1796ea743f062f4357ef9dc8855de82d030 |
 | phoenix-stereo.exe | fbf201316f8a2293535dfd9052ead6e2ffecf8cbbb131e7a112f7ae68bf4868b |
 
-Both match the previously installed files and the publisher's v1.4.0 release. Release identity does not establish safety. The suspect programs were not executed or loaded into Discord during this investigation. No connection was made to the collection endpoint.
+Both hashes matched the installed copies and the publisher's v1.4.0 release during the investigation. Neither file was executed or loaded into Discord for the analysis, and the collection endpoint was not contacted.
 
-The review used PE metadata/import inspection, ASCII/UTF-16 string inspection, annotated x64 disassembly, Ghidra 12.2 automatic analysis and function decompilation, source comparisons, and bounded retries of failed functions. The Ghidra archive's SHA-256 matched the digest published in the official NationalSecurityAgency/ghidra GitHub release metadata.
+The work used PE/import inspection, ASCII and UTF-16 strings, annotated x64 disassembly, Ghidra 12.2 analysis and decompilation, source comparisons, and retries of failed functions. The Ghidra download's SHA-256 was checked against its official release metadata.
 
-## Additional sensitive access confirmed
+## Credential collection
 
-At DLL RVA `0x39cb0`, the collector calls `CredEnumerateW(NULL, 0, ...)`. This enumerates the current logon session's stored credential set; it is not restricted by an operating-system filter to Discord. Microsoft documents that a NULL filter returns all credentials: https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credenumeratew .
+The DLL intercepts Discord's request-header/plaintext path and looks for Discord credentials in local storage. Referenced variants include stable, PTB, Canary, development, and Phoenix. Saved accounts can therefore be in scope as well as the active account.
 
-In the traced loop, the code converts/lowercases each target name and checks it against the 17-byte string `token.com.discord`. Only after the check passes does it read the credential-blob pointer and size. On x64 these correspond to the CREDENTIALW fields at offsets 0x28 and 0x20. The structure is documented at https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw .
+There is also a Windows Credential Manager collector at DLL RVA `0x39cb0`. It calls `CredEnumerateW(NULL, 0, ...)` at `0x39d9e`. A NULL filter enumerates the current logon session's stored credential set; the call itself is not restricted to Discord.
 
-Therefore, this component does access Windows Credential Manager, but the identified secret-consumption path selects Discord credentials. No sending path for all enumerated non-Discord credential records was identified. The distinction matters: enumeration alone is not proof that every credential was transmitted, and administrator privileges were not a boundary limiting it to Discord.
+The loop then converts/lowercases each target name and checks for the 17-byte string `token.com.discord`. After a match, it reads the credential-blob pointer and size. On x64, the relevant `CREDENTIALW` offsets are `0x28` for the pointer and `0x20` for its size.
 
-The collector also references local storage for Discord stable/PTB/Canary/development and Phoenix variants. Its scope can include locally saved Discord accounts, not only the currently active account. If multiple Discord accounts were saved, secure each potentially affected account.
+That shows access to Credential Manager with a Discord-specific consumption path. No upload path for all enumerated non-Discord credential records was identified. The API and structure references used in the original review are [CredEnumerateW](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credenumeratew) and [CREDENTIALW](https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw).
 
-## Identified behavior
+## Account snapshots and credential updates
 
-| Area | What was found |
-|---|---|
-| DLL initialization | DllMain starts a worker thread; the same DLL performs real audio-hook and overlay work. |
-| Credential gathering | Discord request-header/plaintext interception, Discord-specific local storage, and the Credential Manager loop described above. |
-| Snapshot building | Discord profile and contact details, friends/relationships, guilds, saved payment-method metadata, and payment history. |
-| Account-change interception | Separate update payload fields for captured Discord old/new passwords and TOTP setup secret. Presence of fields is not proof that values were captured for the user. |
-| Exfiltration | Encrypted payload submitted to the default receiver `hsw[.]uncablevga[.]workers[.]dev`, path `/siteverify`, port 443, using POST. Environment variables can override destination settings. |
-| Receiver response | The traced sender checks delivery/storage acknowledgment strings. No shell-command dispatcher was identified in that response path. |
-| Dynamic APIs | Identified lookups concern overlay DPI, temporary paths, thread names, and Rust stack-trace/error support. |
-| Screen-related API | The BitBlt call examined is in the overlay's paint path, followed by EndPaint. Its presence is not evidence of screenshot theft. |
-| Software updates | Can download a release archive, stage replacement EXE/DLL files, launch hidden PowerShell for extraction/swapping, and restart the watcher. This is a real capability to install replacement code; it does not by itself identify an additional RAT. |
-| Persistence in scripts | The reviewed installer registers the watcher in the current user's Run key. No separate service or scheduled-task installation was identified in the paths reviewed. |
+The snapshot builder at `0x2e170` collects Discord profile/contact details, friends/relationships, guilds, payment-method metadata, and payment history through account API requests. The [README](../README.md) lists the API paths and instruction references. Payment metadata does not establish theft of full card numbers or CVVs.
 
-The earlier runtime log reported captured Discord tokens and successful snapshot sends of about 41 KB. Exact outbound plaintext was not retained. Static payload fields establish capability; they do not prove every field was populated or reveal all data actually stored by the receiver.
+A separate account-change path has reconstructed fields for `old_password`, `new_password`, and `totp_secret`. These support capture during relevant password changes or 2FA setup. They do not show that an existing authenticator secret was recovered or that every field was populated for a particular user.
 
-## Non-Discord theft checks
+The earlier investigation recorded local logs reporting captured authorization tokens and successful snapshot sends around 41 KB. The exact outbound plaintext was not retained. Private raw logs are not included in this repo, so that historical observation is available through the report rather than a public raw-log attachment.
 
-The review checked both artifacts for Roblox/ROBLOSECURITY markers, browser profile and cookie/password database names, DPAPI/browser-decryption calls, SQLite/browser-store access, clipboard/keylogging APIs, credential-store access, process injection/launch calls, downloaded payload paths, and network send/response handling. It also examined indirect API resolution and functions referencing sensitive imported APIs.
+## Sending the data
 
-No Roblox-cookie collection or browser-wide password theft implementation was identified. No separate remote-desktop/shell controller or distinct RAT installation path was identified. Absence of familiar strings or imports is not sufficient proof by itself, which is why the review also traced control flow and sensitive API callers.
+The sender at `0x2bbd0` encrypts and packages the collection payload, chooses the receiver, submits it, and checks the response. Its default is:
 
-## Decompilation limits
+```text
+Host:   hsw[.]uncablevga[.]workers[.]dev
+Path:   /siteverify
+Port:   443
+Method: POST
+```
 
-Initial Ghidra export:
+The payload uses AES-GCM encryption and Base64 encoding before JSON submission. The response handling looks for `"delivered":true` or `"stored":true`. No shell-command dispatcher was identified in that response path.
 
-- DLL: 1,729 non-external functions attempted; 1,718 produced C-like output and 11 failed.
-- EXE: 862 non-external functions attempted; 857 produced C-like output and 5 failed.
+`PHX_EXFIL_*` environment settings can override the destination. The default host was recovered from the DLL; there is no historical packet capture proving which configuration was used on the affected PC. The receiver's implementation and downstream storage are unknown. See [network-analysis.md](network-analysis.md) for the instruction-by-instruction trace.
 
-The DLL retry recovered one failed function, RVA 0x20220: a four-way audio-profile settings switch matching the published Clean/Vocal/Music/Boost profiles. Ten DLL functions remained unresolved after bounded retries. All five initially failed EXE functions remained unresolved on retry, including the large main function at RVA 0x3cd0, retried with a 120-second decompilation limit. Effective output counts are 1,719/1,729 DLL functions and 857/862 EXE functions; these counts are not completeness guarantees. The failed areas are material limits, particularly the EXE's main function. Assembly-level examination of that function is available, but it is not a substitute for a complete source reconstruction.
+## Audio, updates, and startup
 
-Remaining DLL RVAs: `0x8820`, `0xa340`, `0xa9d0`, `0x1cd40`, `0x1e760`, `0x3df30`, `0x5e420`, `0x68690`, `0x728a0`, `0x73a60`.
+`DllMain` starts a worker thread. The same DLL contains audio-hook and overlay code. A retried function at `0x20220` resolves to a four-way settings switch matching Clean/Vocal/Music/Boost profiles. No controlled audio functionality test was performed.
 
-Remaining EXE RVAs: `0x3cd0`, `0x2e310`, `0x2e660`, `0x2ea30`, `0x34f20`.
+The updater can download a release archive, stage replacement EXE/DLL files, launch hidden PowerShell for extraction/swapping, and restart the watcher. The reviewed installer adds the watcher to the current user's Run key. No separate service or scheduled-task installation was identified in the examined paths.
 
-The retry status files and `coverage.json` preserve these limits. Failures were caused by decompiler instruction/flow errors and a main-function timeout; they do not themselves prove that the failed functions contain additional malicious behavior.
+The updater can install replacement code. That capability alone does not establish a separate RAT payload. The earlier source comparison also found that the published source tree lacked collection components referenced by the released DLL; it was not a fresh audit of the current upstream tree.
 
-Function counts include runtime/helper functions and do not measure how much malicious behavior has been excluded. Even output marked OK may contain decompiler warnings or inaccurate inferred types. Functions without recognized boundaries and runtime-dependent/indirect behavior may not be fully represented. Disassembly of the originally failed functions is included as a cross-check.
+## Checks for other theft or remote control
 
-This review cannot establish what the remote receiver did with the data, identify every historical action on the PC, verify all installed software, or certify that the restored PC is clean. A complete malware investigation would need additional host/network evidence and potentially controlled isolated analysis. No claim of a fully recovered source tree or an exhaustive proof of safety is made.
+The review checked both files for Roblox/ROBLOSECURITY markers, browser profiles and cookie/password databases, DPAPI/browser-decryption calls, SQLite access, clipboard/keylogging APIs, credential stores, process injection/launches, downloads, and network response handling. Sensitive API callers and indirect API resolution were also examined.
 
-## Files in the analysis bundle
+No Roblox-cookie collection, browser-wide password theft, separate RAT installer, or remote-desktop/shell controller was identified in those paths. The examined dynamic lookups concerned overlay DPI, temporary paths, thread names, and Rust stack-trace/error support. The reviewed `BitBlt` call belonged to the overlay paint path and was followed by `EndPaint`; that call did not establish screenshot theft.
 
-- Full initial Ghidra C-like exports for the EXE and DLL.
-- Initial per-function success/failure tables.
-- Supplemental bounded-retry output and status files.
-- Annotated assembly for originally unresolved functions.
-- Sensitive function/API indexes and coverage summary.
-- This findings report.
+Administrator privileges allowed broad potential access. They do not prove that other accounts or files were accessed, and Discord-focused findings are not a security boundary around the process.
 
-The bundle contains text analysis only, not the suspect EXE or DLL. Pseudocode is provided as evidence for review and must not be treated as safe software to compile or run.
+## Where decompilation stopped
+
+| File | Functions attempted | Initial C-like output | Recovered on retry | Still unresolved |
+|---|---:|---:|---:|---:|
+| DLL | 1,729 | 1,718 | 1 | 10 |
+| EXE | 862 | 857 | 0 | 5 |
+
+The recovered DLL function was `0x20220`. The EXE's large main function at `0x3cd0` remained unresolved after a retry with a 120-second decompilation limit.
+
+Unresolved DLL RVAs:
+
+```text
+0x8820  0xa340  0xa9d0  0x1cd40  0x1e760
+0x3df30 0x5e420 0x68690 0x728a0  0x73a60
+```
+
+Unresolved EXE RVAs:
+
+```text
+0x3cd0  0x2e310  0x2e660  0x2ea30  0x34f20
+```
+
+Failures involved instruction/flow errors and the main-function timeout. A failed decompilation is not evidence that the function contains more malware. Likewise, successful C-like output can still have warnings or incorrect inferred types. Function counts include runtime helpers and are not a measure of how much malicious behavior has been ruled out.
+
+The original investigation retained larger exports, status tables, and assembly. This public repo includes selected function bodies and [coverage.json](coverage.json), not the full decompilation archive. The selected assembly contains the cited credential collector, account snapshot builder, sender, request helper, and relevant account-change references.
+
+This is an incomplete static reconstruction. It cannot recover every historical action, show what the remote receiver retained, or certify that a restored PC is clean. No suspect executable, live credential, or private runtime log is included here.
